@@ -1,0 +1,5 @@
+classes:
+  interactive: {ttft_ms: 500,   itl_ms: 50,  priority: 0}
+  standard:    {ttft_ms: 2000,  itl_ms: 100, priority: 1}
+  batch:       {ttft_ms: 10000, itl_ms: 300, priority: 2}
+cost_per_1k_tokens: {small: 1.0, large: 6.0}   # relative units

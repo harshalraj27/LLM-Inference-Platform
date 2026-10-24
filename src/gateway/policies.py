@@ -60,3 +60,22 @@ class PowerOfTwoChoices:
             return candidates[0]
         a, b = self.rng.sample(candidates, 2)
         return a if a.outstanding <= b.outstanding else b
+
+
+# ---- registry: pick policies by name from env/config ----
+def make_tier_policy(name: str):
+    if name == "always-small":
+        return AlwaysTier("small")
+    if name == "always-large":
+        return AlwaysTier("large")
+    if name == "random":
+        return RandomTier()
+    raise ValueError(f"unknown tier policy: {name}")
+
+
+def make_picker(name: str):
+    if name == "round-robin":
+        return RoundRobin()
+    if name == "p2c":
+        return PowerOfTwoChoices()
+    raise ValueError(f"unknown replica picker: {name}")
