@@ -1,0 +1,16 @@
+# Dev settings for the 8 GB laptop GPU. Final runs use real sizes on a rented 24 GB GPU.
+tiers:
+  small:
+    model: Qwen/Qwen2.5-0.5B-Instruct
+    replicas: 1
+    port: 8000
+    gpu_memory_utilization: 0.25
+    max_model_len: 2048
+  large:
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    replicas: 1
+    port: 8001
+    gpu_memory_utilization: 0.55
+    max_model_len: 1024
+    max_num_seqs: 32
+    enforce_eager: true
