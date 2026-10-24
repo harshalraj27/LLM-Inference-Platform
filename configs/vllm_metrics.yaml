@@ -1,0 +1,6 @@
+# Metric names exposed by vLLM at /metrics (checked on vLLM 0.32.0).
+# If a vLLM upgrade renames them, change them here only.
+metrics:
+  running: "vllm:num_requests_running"     # in-flight requests
+  waiting: "vllm:num_requests_waiting"     # queue depth
+  kv_cache: "vllm:kv_cache_usage_perc"     # KV-cache usage, 0.0 to 1.0
