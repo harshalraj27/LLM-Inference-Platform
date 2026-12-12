@@ -1,0 +1,18 @@
+The Problem:
+Learn a router from human preference data that predicts P(strong model needed)
+from the query alone, and thresholds it; one LLM call per query.
+
+Metrics & Benchmarks used:
+MMLU, MT Bench, GSM8K (OOD); cost = % of calls to strong model;
+metrics CPT and APGR [verify definitions].
+Over 2x savings, depends on benchmark and quality target.
+
+Copy:
+probability + threshold framing, CPT/APGR-style curves, augmentation, single-call design.
+
+Differ:
+labels come from an LLM judge for my own small/large pair;
+Evaluate goodput, tail latency and cost under load on real vLLM, plus calibration and router latency.
+
+Weakness:
+query-only signal, cost proxy ignores output length, queueing and overload.
