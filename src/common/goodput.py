@@ -1,11 +1,9 @@
 from dataclasses import dataclass
 
-
 @dataclass(frozen=True)
 class SLATarget:
     ttft_ms: float
     itl_ms: float
-
 
 @dataclass(frozen=True)
 class RequestResult:
@@ -13,7 +11,6 @@ class RequestResult:
     completed: bool
     ttft_ms: float | None
     mean_itl_ms: float | None   # None if fewer than 2 tokens
-
 
 def meets_sla(r: RequestResult, target: SLATarget) -> bool:
     if not r.completed or r.ttft_ms is None:
@@ -23,7 +20,6 @@ def meets_sla(r: RequestResult, target: SLATarget) -> bool:
     if r.mean_itl_ms is not None and r.mean_itl_ms > target.itl_ms:
         return False
     return True
-
 
 def goodput(results: list[RequestResult],
             targets: dict[str, SLATarget],
