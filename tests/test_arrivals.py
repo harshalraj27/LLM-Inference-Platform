@@ -85,7 +85,6 @@ def test_invalid_parameter(rate, duration, class_mix):
     with pytest.raises(ValueError):
         poisson_arrivals(rate, duration, class_mix, rng)
 
-
 def test_poisson_average_arrivals():
     rate = 10
     duration = 10
@@ -140,7 +139,7 @@ def test_bursty_distribution():
         "batch": 0.2
     }
 
-    arrivals = bursty_arrivals(
+    arrivals, _ = bursty_arrivals(
         30, class_mix, 0.3, 0.2,
         (2, 10), (20, 50), 1,
         random.Random(42)
@@ -156,13 +155,13 @@ def test_bursty_distribution():
 def test_bursty_reproducibility():
     class_mix = {"interactive": 0.3, "standard": 0.7}
 
-    arrivals1 = bursty_arrivals(
+    arrivals1, _ = bursty_arrivals(
         30, class_mix, 0.3, 0.2,
         (2, 10), (20, 50), 1,
         random.Random(42)
     )
 
-    arrivals2 = bursty_arrivals(
+    arrivals2, _ = bursty_arrivals(
         30, class_mix, 0.3, 0.2,
         (2, 10), (20, 50), 1,
         random.Random(42)
@@ -177,7 +176,7 @@ def test_bursty_valid_classes():
         "batch": 0.2
     }
 
-    arrivals = bursty_arrivals(
+    arrivals, _ = bursty_arrivals(
         30, class_mix, 0.3, 0.2,
         (2, 10), (20, 50), 1,
         random.Random(42)
@@ -311,7 +310,7 @@ def test_normal_always_transitions_to_burst():
     (10, 3),
 ])
 def test_bursty_segment_float_edges(duration, segment):
-    arrivals = bursty_arrivals(
+    arrivals, _ = bursty_arrivals(
         duration, {"interactive": 1.0}, 0.3, 0.2,
         (2, 10), (20, 50), segment,
         random.Random(42)
@@ -335,7 +334,7 @@ def test_poisson_is_not_overdispersed():
 
 
 def test_bursty_is_overdispersed():
-    arrivals = bursty_arrivals(
+    arrivals, _ = bursty_arrivals(
         600, {"interactive": 1.0}, 0.1, 0.2,
         (2, 10), (20, 50), 1,
         random.Random(42)

@@ -110,7 +110,7 @@ def bursty_arrivals(duration_s: float,
                     base_rate_range: tuple[float, float],
                     burst_rate_range: tuple[float, float],
                     burst_length: float,
-                    rng: random.Random) -> list[Arrival]:
+                    rng: random.Random) ->  tuple[list[Arrival], list[str]]:
 
     if duration_s <= 0 or not math.isfinite(duration_s):
         raise ValueError("duration must be positive")
@@ -137,7 +137,6 @@ def bursty_arrivals(duration_s: float,
     for i, mode in enumerate(modes):
         start_time = i * burst_length
         interval_duration = min(burst_length, duration_s - start_time)
-        interval_duration = min(burst_length, duration_s - start_time)
         if interval_duration <= 1e-12:
             break
         if mode == "normal":
@@ -162,4 +161,4 @@ def bursty_arrivals(duration_s: float,
             )
             request_count += 1
 
-    return arrivals
+    return arrivals, modes
