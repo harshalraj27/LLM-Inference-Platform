@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from collections import Counter
 from pathlib import Path
 
-from loadgen.arrivals import poisson_arrivals, bursty_arrivals
+from loadgen.arrivals import poisson_arrivals, bursty_arrivals, Arrival
 
 def subset(d, keys):
     return {k: d[k] for k in keys if k in d}
@@ -36,6 +36,29 @@ def make_run_id(seed):
     now = datetime.now(timezone.utc)
     timestamp = now.strftime("%Y%m%dT%H%M%SZ")
     return f"{timestamp}-seed{seed}"
+
+async def warmup(client, base_url, run_id, rounds, per_round=8):
+    t0 = time.perf_counter()
+    for r in range(rounds):
+        tasks = []
+        for i in range(per_round):
+            arrival = Arrival(
+                request_id=f"warmup_r{r}_{i:02d}",
+                offset_s=0.0,
+                sla_class="standard",
+            )
+            tasks.append(asyncio.create_task(
+                send_request(client, arrival, run_id, base_url, t0)
+            ))
+        records = await asyncio.gather(*tasks)
+        failed = [rec for rec in records if not rec["completed"]]
+        if failed:
+            first = failed[0]
+            reason = first["error"] or f"status {first['status_code']}"
+            raise RuntimeError(
+                f"warm-up round {r + 1} failed: {len(failed)}/{per_round} "
+                f"requests did not complete (first: {reason})"
+            )
 
 async def run_workload(client, arrivals, run_id, base_url):
     tasks = []
@@ -115,20 +138,15 @@ async def send_request(client, arrival, run_id, base_url, t0):
     record['lag_ms'] = (send_offset-record['scheduled_offset_s'])*1000
     return record
 
-async def async_main(arrivals, base_url, run_id):
-    timeout = httpx.Timeout(
-        connect=5.0,
-        read=120.0,
-        write=10.0,
-        pool=5.0
-    )
-    limits = httpx.Limits(
-        max_connections=1000,
-        max_keepalive_connections = 1000
-    )
+async def async_main(arrivals, base_url, run_id, warmup_rounds):
+    timeout = httpx.Timeout(connect=5.0, read=120.0, write=10.0, pool=5.0)
+    limits = httpx.Limits(max_connections=1000, max_keepalive_connections=1000)
     results = None
 
     async with httpx.AsyncClient(timeout=timeout, limits=limits) as client:
+        if warmup_rounds > 0:
+            await warmup(client, base_url, run_id, warmup_rounds)
+            print(f"warm-up done: {warmup_rounds} round(s)")
         results, total = await run_workload(client, arrivals, run_id, base_url)
     keys = ['id', 'ttft_ms', 'mean_itl_ms', 'e2e_ms', 'lag_ms']
     for r in results:
@@ -242,6 +260,8 @@ def build_parser():
     parser.add_argument("--burst-rate-range", type=float, nargs=2, default=[20, 50], help="burst rate range")
     parser.add_argument("-o", "--output", type=str, default="results/client.jsonl", help="output json file")
     parser.add_argument("--dry-run", action="store_true", help="dry run")
+    parser.add_argument("--warmup-rounds", type=int, default=2,
+                        help="rounds of 8 concurrent warm-up requests (0 = off)")
     return parser
 
 def main():
@@ -276,8 +296,11 @@ def main():
             print("no arrivals in schedule, nothing to send")
             return
         run_id = make_run_id(seed=args.seed)
-        results = asyncio.run(async_main(arrivals, url, run_id))
-
+        try:
+            results = asyncio.run(async_main(arrivals, url, run_id, args.warmup_rounds))
+        except RuntimeError as e:
+            print(f"aborting: {e}")
+            return
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "a") as f:
