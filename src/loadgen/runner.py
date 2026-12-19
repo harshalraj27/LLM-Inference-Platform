@@ -141,8 +141,6 @@ async def send_request(client, arrival, run_id, base_url, t0):
 async def async_main(arrivals, base_url, run_id, warmup_rounds):
     timeout = httpx.Timeout(connect=5.0, read=120.0, write=10.0, pool=5.0)
     limits = httpx.Limits(max_connections=1000, max_keepalive_connections=1000)
-    results = None
-
     async with httpx.AsyncClient(timeout=timeout, limits=limits) as client:
         if warmup_rounds > 0:
             await warmup(client, base_url, run_id, warmup_rounds)
@@ -155,11 +153,13 @@ async def async_main(arrivals, base_url, run_id, warmup_rounds):
     print(f"total: {total:.2f}ms")
     print(f"lag mean: {statistics.mean(lags):.2f}ms")
     print(f"max lag: {max(lags):.2f}ms")
+    completed = sum(1 for r in results if r["completed"])
+    print(f"completed: {completed}/{len(results)}")
+    if max(lags) > 20:
+        print(f"WARNING: max lag {max(lags):.2f}ms")
     return results
 
 def burst_time_percent(modes, duration_s, segment_length):
-    if duration_s==0:
-        return 0
     burst_time = 0
     for i, mode in enumerate(modes):
         start = i * segment_length
@@ -169,6 +169,19 @@ def burst_time_percent(modes, duration_s, segment_length):
         if mode == "burst":
             burst_time += duration
     return (burst_time/duration_s)*100
+
+def bursty_expected(modes, duration_s, segment_length, base_rate_range, burst_rate_range):
+    expected = 0
+    for i, mode in enumerate(modes):
+        start = i * segment_length
+        if start >= duration_s:
+            break
+        duration = min(segment_length, duration_s - start)
+        if mode == "burst":
+            expected += duration * (burst_rate_range[0] + burst_rate_range[1]) / 2
+        else:
+            expected += duration * (base_rate_range[0] + base_rate_range[1]) / 2
+    return expected
 
 def str_to_dict(string):
     dictionary = {}
@@ -198,7 +211,7 @@ def str_to_dict(string):
             dictionary[key] = value
     return dictionary
 
-def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length):
+def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length, base_rate_range, burst_rate_range):
     total_arrivals = len(arrivals)
     total_segments, patterns, burst_segments, normal_segments = None, None, None, None
     if modes is not None:
@@ -209,6 +222,8 @@ def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length):
     expected_arrivals = None
     if(pattern=="poisson"):
         expected_arrivals = duration_s*rate
+    elif pattern=="bursty":
+        expected_arrivals = bursty_expected(modes, duration_s, segment_length, base_rate_range, burst_rate_range)
     freq = Counter(a.sla_class for a in arrivals)
     offsets = [a.offset_s for a in arrivals]
     start = None
@@ -219,18 +234,18 @@ def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length):
     offsets = [int(x) for x in offsets]
     t_freq = Counter(offsets)
     busiest_second = None
-    burst_time_percentage = 0
+    burst_time_percentage = None
     if pattern=="bursty":
         burst_time_percentage = burst_time_percent(modes, duration_s, segment_length)
     if t_freq:
         busiest_second = t_freq.most_common(1)[0]
     print("Duration:" + str(duration_s))
     print("Pattern:" + str(pattern))
-    if duration_s!=0:
-        print("Observed Rate:" + str(total_arrivals/duration_s))
+    print("Observed Rate:" + str(total_arrivals/duration_s))
     print("Class distribution:" + str(freq))
     print("Expected arrivals:" + str(expected_arrivals))
-    print("Busiest second:"+str(busiest_second))
+    if busiest_second is not None:
+        print("Busiest second:" + str(busiest_second[0]) + " (" + str(busiest_second[1]) + " arrivals)")
     print("First arrival offset:" +str(start))
     print("Last arrival offset:"+str(end))
     print("Total segments:" + str(total_segments))
@@ -288,7 +303,7 @@ def main():
             arrivals, modes = bursty_arrivals(duration_s, class_mix, alpha, beta, base_rate_range, burst_rate_range, segment_length, rng)
     except ValueError as e:
         parser.error(str(e))
-    print_summary(arrivals, duration_s, pattern, rate, modes, segment_length)
+    print_summary(arrivals, duration_s, pattern, rate, modes, segment_length, base_rate_range, burst_rate_range)
     if dry_run:
         return
     else:
