@@ -1,23 +1,156 @@
 import argparse
 import random
-from loadgen.arrivals import poisson_arrivals, bursty_arrivals
+import asyncio
+import time
+import json
+import httpx
+import statistics
+from datetime import datetime, timezone
 from collections import Counter
+from pathlib import Path
+
+from loadgen.arrivals import poisson_arrivals, bursty_arrivals
+
+def subset(d, keys):
+    return {k: d[k] for k in keys if k in d}
+
+def parse_lines(line):
+    if not line.strip():
+        return None
+    if line.strip() == "data: [DONE]":
+        return {"done": True}
+    if line.startswith("data: "):
+        data = line.removeprefix("data: ")
+        try:
+            chunk = json.loads(data)
+            content = chunk["choices"][0]["delta"].get("content")
+            return {"content": content, "done": False}
+        except (
+                json.JSONDecodeError,
+                KeyError,
+                IndexError
+        ):
+            return None
+    return None
+def make_run_id(seed):
+    now = datetime.now(timezone.utc)
+    timestamp = now.strftime("%Y%m%dT%H%M%SZ")
+    return f"{timestamp}-seed{seed}"
+
+async def run_workload(client, arrivals, run_id, base_url):
+    tasks = []
+    start = time.perf_counter()
+    for arrival in arrivals:
+        target = start + arrival.offset_s
+        delay = target - time.perf_counter()
+        if delay>0:
+            await asyncio.sleep(delay)
+        tasks.append(asyncio.create_task(send_request(client ,arrival, run_id, base_url, start)))
+    results = await asyncio.gather(*tasks)
+    end = time.perf_counter()
+    return results, (end-start)*1000
+
+async def send_request(client, arrival, run_id, base_url, t0):
+    url = f"{base_url}/v1/chat/completions"
+    x_req_id = f"{run_id}-{arrival.request_id}"
+    headers = {
+        "x-sla-class": arrival.sla_class,
+        "x-request-id": x_req_id
+    }
+    payload = {
+        "messages": [
+            {
+                "role": "user",
+                "content": "Explain how a hash table works, step by step"
+            }
+        ],
+        "max_tokens": 128
+    }
+    record = {
+        "id": x_req_id,
+        "sla_class": arrival.sla_class,
+        "scheduled_offset_s": arrival.offset_s,
+        "send_offset_s": None,
+        "ts": time.time(),
+        "status_code": None,
+        "chunks": 0,
+        "completed": False,
+        "ttft_ms": None,
+        "mean_itl_ms": None,
+        "e2e_ms": None,
+        "error": None,
+        "lag_ms": None,
+        "run_id": run_id
+    }
+    t_first, t_last = None, None
+    t_send = time.perf_counter()
+    send_offset = t_send - t0
+    try:
+        async with client.stream("POST", url, headers=headers, json=payload) as response:
+            record["status_code"] = response.status_code
+            if response.status_code == 200:
+                async for line in response.aiter_lines():
+                    result = parse_lines(line)
+                    if result is None:
+                        continue
+                    if result.get("done"):
+                        record["completed"] = True
+                        break
+                    content = result.get("content")
+                    if content:
+                        now = time.perf_counter()
+                        record['chunks'] += 1
+                        if t_first is None:
+                            t_first = now
+                        t_last = now
+    except httpx.HTTPError as e:
+        record["error"] = type(e).__name__
+    t_end = time.perf_counter()
+    if t_first is not None:
+        record['ttft_ms'] = (t_first-t_send)*1000
+        if record['chunks']>=2:
+            record['mean_itl_ms'] = ((t_last-t_first)/(record['chunks']-1))*1000
+    record['e2e_ms'] = (t_end-t_send)*1000
+    record['send_offset_s'] = send_offset
+    record['lag_ms'] = (send_offset-record['scheduled_offset_s'])*1000
+    return record
+
+async def async_main(arrivals, base_url, run_id):
+    timeout = httpx.Timeout(
+        connect=5.0,
+        read=120.0,
+        write=10.0,
+        pool=5.0
+    )
+    limits = httpx.Limits(
+        max_connections=1000,
+        max_keepalive_connections = 1000
+    )
+    results = None
+
+    async with httpx.AsyncClient(timeout=timeout, limits=limits) as client:
+        results, total = await run_workload(client, arrivals, run_id, base_url)
+    keys = ['id', 'ttft_ms', 'mean_itl_ms', 'e2e_ms', 'lag_ms']
+    for r in results:
+        print(subset(r, keys))
+    lags = [r["lag_ms"] for r in results if r["lag_ms"] is not None]
+    print(f"total: {total:.2f}ms")
+    print(f"lag mean: {statistics.mean(lags):.2f}ms")
+    print(f"max lag: {max(lags):.2f}ms")
+    return results
 
 def burst_time_percent(modes, duration_s, segment_length):
     if duration_s==0:
         return 0
     burst_time = 0
-    i = 0
-    while True:
-        start = i*segment_length
-        if start>=duration_s:
+    for i, mode in enumerate(modes):
+        start = i * segment_length
+        if start >= duration_s:
             break
-        duration = min(segment_length, duration_s-start)
-        if modes[i]=="burst":
-            burst_time+=duration
-        i+=1
+        duration = min(segment_length, duration_s - start)
+        if mode == "burst":
+            burst_time += duration
     return (burst_time/duration_s)*100
-
 
 def str_to_dict(string):
     dictionary = {}
@@ -68,7 +201,9 @@ def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length):
     offsets = [int(x) for x in offsets]
     t_freq = Counter(offsets)
     busiest_second = None
-    burst_time_percentage = burst_time_percent(modes, duration_s, segment_length)
+    burst_time_percentage = 0
+    if pattern=="bursty":
+        burst_time_percentage = burst_time_percent(modes, duration_s, segment_length)
     if t_freq:
         busiest_second = t_freq.most_common(1)[0]
     print("Duration:" + str(duration_s))
@@ -84,8 +219,8 @@ def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length):
     print("Burst segments:" + str(burst_segments))
     print("Burst time percentage:"+str(burst_time_percentage))
     print("Normal segments:" + str(normal_segments))
-    if burst_segments is not None:
-        print("Burst Percentage:"+str((burst_segments/total_segments)*100))
+    if total_segments:
+        print("Burst Segment Percentage:"+str((burst_segments/total_segments)*100))
 
 def build_parser():
     parser = argparse.ArgumentParser()
@@ -112,6 +247,7 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    url = args.url
     duration_s = args.duration
     class_mix = args.class_mix
     rng = random.Random(args.seed)
@@ -136,6 +272,17 @@ def main():
     if dry_run:
         return
     else:
-        pass
+        if not arrivals:
+            print("no arrivals in schedule, nothing to send")
+            return
+        run_id = make_run_id(seed=args.seed)
+        results = asyncio.run(async_main(arrivals, url, run_id))
+
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "a") as f:
+            for record in results:
+                f.write(json.dumps(record) + "\n")
+        print(f"wrote {len(results)} records to {out_path}")
 if __name__ == "__main__":
     main()
