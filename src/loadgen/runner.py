@@ -118,7 +118,7 @@ async def send_request(client, arrival, run_id, base_url, t0):
                         continue
                     if result.get("done"):
                         record["completed"] = True
-                        break
+                        continue
                     content = result.get("content")
                     if content:
                         now = time.perf_counter()
