@@ -1,16 +1,27 @@
-# Dev settings for the 8 GB laptop GPU. Final runs use real sizes on a rented 24 GB GPU.
+# Dev settings for the 8 GB laptop GPU (vLLM 0.35). Final runs use real sizes on a rented 24 GB GPU.
+#
+# Both tiers share one GPU, so the KV cache is set directly (kv_cache_memory_bytes).
+# That puts vLLM in its fallback mode, where gpu_memory_utilization still has to
+# pass a "this much is free right now" check at startup, so start LARGE FIRST.
+#
+#   large: vllm serve Qwen/Qwen2.5-1.5B-Instruct --port 8001 --kv-cache-memory-bytes 640M --gpu-memory-utilization 0.5 --max-model-len 1024 --max-num-seqs 32 --enforce-eager
+#   small: vllm serve Qwen/Qwen2.5-0.5B-Instruct --port 8000 --kv-cache-memory-bytes 512M --gpu-memory-utilization 0.3 --max-model-len 2048
+#
+# Run both from ~/vllm-env (not .venv).
 tiers:
   small:
     model: Qwen/Qwen2.5-0.5B-Instruct
     replicas: 1
     port: 8000
-    gpu_memory_utilization: 0.25
+    kv_cache_memory_bytes: 512M      # ~43k tokens at ~12 KB/token
+    gpu_memory_utilization: 0.3      # startup free-memory check only
     max_model_len: 2048
   large:
     model: Qwen/Qwen2.5-1.5B-Instruct
     replicas: 1
     port: 8001
-    gpu_memory_utilization: 0.55
+    kv_cache_memory_bytes: 640M      # ~23k tokens at ~28 KB/token
+    gpu_memory_utilization: 0.5      # startup free-memory check only
     max_model_len: 1024
     max_num_seqs: 32
-    enforce_eager: true
+    enforce_eager: true              # no CUDA graphs: saves memory, slower decode
