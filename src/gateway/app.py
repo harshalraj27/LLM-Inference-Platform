@@ -19,7 +19,10 @@ app = FastAPI()
 states, models = load_tiers()
 tier_policy = make_tier_policy(TIER_POLICY)
 picker = make_picker(PICKER)
-client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0))
+client = httpx.AsyncClient(
+    timeout=httpx.Timeout(120.0, connect=5.0),
+    limits=httpx.Limits(max_connections=1000, max_keepalive_connections=1000),
+)
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
