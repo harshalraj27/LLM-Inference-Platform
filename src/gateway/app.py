@@ -1,9 +1,11 @@
 import json
 import os
 import time
-from pathlib import Path
-
+import asyncio
 import httpx
+from pathlib import Path
+from contextlib import asynccontextmanager
+from prometheus_client.parser import text_string_to_metric_families
 from fastapi import FastAPI, Header, Request as HttpRequest
 from fastapi.responses import StreamingResponse
 
@@ -15,7 +17,50 @@ TIER_POLICY = os.getenv("TIER_POLICY", "always-small")
 PICKER = os.getenv("PICKER", "round-robin")
 LOG_PATH = Path(os.getenv("LOG_PATH", "results/requests.jsonl"))
 
-app = FastAPI()
+VLLM_TO_SHORT = {
+        "vllm:num_requests_running": "running",
+        "vllm:num_requests_waiting": "waiting",
+        "vllm:kv_cache_usage_perc": "kv_cache",
+    }
+
+def parse_vllm_metrics(text):
+    metrics = {"running":None,
+               "waiting":None,
+               "kv_cache": None}
+
+    for family in text_string_to_metric_families(text):
+        for sample in family.samples:
+            if sample.name in VLLM_TO_SHORT:
+                short = VLLM_TO_SHORT[sample.name]
+                metrics[short] = sample.value
+    return metrics
+
+async def poll_metrics(interval_s):
+    while True:
+        try:
+            r = await client.get(url = f"{states['small'][0].replica.url}/metrics",
+                                    timeout=2*interval_s)
+            r.raise_for_status()
+            parsed = parse_vllm_metrics(r.text)
+            print(parsed)
+        except Exception as e:
+            print("Exception: ", type(e).__name__)
+            print("Message: ", str(e))
+        await asyncio.sleep(interval_s)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    poller_task = asyncio.create_task(poll_metrics(1))
+    yield
+    poller_task.cancel()
+    try:
+        await poller_task
+    except asyncio.CancelledError:
+        pass
+    await client.aclose()
+    print("world")
+
+app = FastAPI(lifespan=lifespan)
 states, models = load_tiers()
 tier_policy = make_tier_policy(TIER_POLICY)
 picker = make_picker(PICKER)

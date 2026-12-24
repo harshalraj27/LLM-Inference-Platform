@@ -2,7 +2,6 @@ import yaml
 
 from common.schemas import Replica, ReplicaState
 
-
 def load_tiers(path: str = "configs/tiers.yaml"):
     """Returns (states_by_tier, model_by_tier)."""
     with open(path) as f:
