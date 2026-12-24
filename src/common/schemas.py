@@ -22,3 +22,4 @@ class ReplicaState:
     running: float | None = None      # scraped from vLLM /metrics later
     waiting: float | None = None
     kv_cache: float | None = None
+    scraped_at: float | None = None

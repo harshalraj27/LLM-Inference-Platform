@@ -36,16 +36,22 @@ def parse_vllm_metrics(text):
     return metrics
 
 async def poll_metrics(interval_s):
+    state = states["small"][0]
     while True:
         try:
-            r = await client.get(url = f"{states['small'][0].replica.url}/metrics",
+            r = await client.get(url = f"{state.replica.url}/metrics",
                                     timeout=2*interval_s)
             r.raise_for_status()
             parsed = parse_vllm_metrics(r.text)
-            print(parsed)
+            state.running = parsed["running"]
+            state.waiting = parsed["waiting"]
+            state.kv_cache = parsed["kv_cache"]
+            state.scraped_at = time.monotonic()
+            print(states["small"][0])
         except Exception as e:
             print("Exception: ", type(e).__name__)
             print("Message: ", str(e))
+            print(state)
         await asyncio.sleep(interval_s)
 
 @asynccontextmanager
