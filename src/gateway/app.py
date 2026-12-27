@@ -16,7 +16,7 @@ from gateway.policies import make_picker, make_tier_policy
 TIER_POLICY = os.getenv("TIER_POLICY", "always-small")
 PICKER = os.getenv("PICKER", "round-robin")
 LOG_PATH = Path(os.getenv("LOG_PATH", "results/requests.jsonl"))
-
+POLL_INTERVAL_S = float(os.getenv("POLL_INTERVAL_S", "0.25"))
 VLLM_TO_SHORT = {
         "vllm:num_requests_running": "running",
         "vllm:num_requests_waiting": "waiting",
@@ -28,15 +28,16 @@ def parse_vllm_metrics(text):
                "waiting":None,
                "kv_cache": None}
 
-    for family in text_string_to_metric_families(text):
+    wanted = tuple(VLLM_TO_SHORT)
+    lines = [line for line in text.splitlines() if line.startswith(wanted)]
+    small_text = "\n".join(lines) + "\n"
+    for family in text_string_to_metric_families(small_text):
         for sample in family.samples:
             if sample.name in VLLM_TO_SHORT:
-                short = VLLM_TO_SHORT[sample.name]
-                metrics[short] = sample.value
+                metrics[VLLM_TO_SHORT[sample.name]] = sample.value
     return metrics
 
-async def poll_metrics(interval_s):
-    state = states["small"][0]
+async def poll_metrics(state, interval_s):
     while True:
         try:
             r = await client.get(url = f"{state.replica.url}/metrics",
@@ -47,22 +48,24 @@ async def poll_metrics(interval_s):
             state.waiting = parsed["waiting"]
             state.kv_cache = parsed["kv_cache"]
             state.scraped_at = time.monotonic()
-            print(states["small"][0])
         except Exception as e:
-            print("Exception: ", type(e).__name__)
-            print("Message: ", str(e))
-            print(state)
+            print(f"[{state.replica.tier}] {type(e).__name__}: {e}")
         await asyncio.sleep(interval_s)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    poller_task = asyncio.create_task(poll_metrics(1))
+    tasks =[]
+    for v in states.values():
+        for state in v:
+            tasks.append(asyncio.create_task(poll_metrics(state, POLL_INTERVAL_S)))
     yield
-    poller_task.cancel()
-    try:
-        await poller_task
-    except asyncio.CancelledError:
-        pass
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     await client.aclose()
     print("world")
 
@@ -99,8 +102,15 @@ async def chat(http_req: HttpRequest, x_sla_class: str = Header("standard"),
 
     tier = tier_policy.choose_tier(req)
     chosen = picker.pick(tier, states[tier])
+    queue_state = {
+        "outstanding": chosen.outstanding,
+        "running": chosen.running,
+        "waiting": chosen.waiting,
+        "kv_cache": chosen.kv_cache,
+        "metrics_age_ms": ((time.monotonic() - chosen.scraped_at) * 1000
+                           if chosen.scraped_at is not None else None)
+    }
     payload = {**body, "model": models[tier], "stream": True}
-
     async def event_stream():
         chosen.outstanding += 1
         token_times: list[float] = []
@@ -137,6 +147,7 @@ async def chat(http_req: HttpRequest, x_sla_class: str = Header("standard"),
                 "mean_itl_ms": ((token_times[-1] - token_times[0]) / (n - 1) * 1000
                                 if n >= 2 else None),
                 "e2e_ms": (time.perf_counter() - t_arrive) * 1000,
+                "queue_state": queue_state
             })
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
