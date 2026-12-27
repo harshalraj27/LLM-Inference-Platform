@@ -23,8 +23,12 @@ def parse_lines(line):
         data = line.removeprefix("data: ")
         try:
             chunk = json.loads(data)
-            content = chunk["choices"][0]["delta"].get("content")
-            return {"content": content, "done": False}
+            choice = chunk["choices"][0]
+            return {
+                "content": choice["delta"].get("content"),
+                "finish_reason": choice.get("finish_reason"),
+                "done": False,
+            }
         except (
                 json.JSONDecodeError,
                 KeyError,
@@ -38,6 +42,12 @@ def make_run_id(seed):
     return f"{timestamp}-seed{seed}"
 
 async def warmup(client, base_url, run_id, rounds, per_round=8):
+    WARMUP_PROMPT = {
+        "prompt_id": "warmup",
+        "difficulty": None,
+        "prompt": "Explain how a hash table works, step by step",
+        "max_tokens": 128,
+    }
     t0 = time.perf_counter()
     for r in range(rounds):
         tasks = []
@@ -48,7 +58,7 @@ async def warmup(client, base_url, run_id, rounds, per_round=8):
                 sla_class="standard",
             )
             tasks.append(asyncio.create_task(
-                send_request(client, arrival, run_id, base_url, t0)
+                send_request(client, arrival, WARMUP_PROMPT, run_id, base_url, t0)
             ))
         records = await asyncio.gather(*tasks)
         failed = [rec for rec in records if not rec["completed"]]
@@ -60,20 +70,20 @@ async def warmup(client, base_url, run_id, rounds, per_round=8):
                 f"requests did not complete (first: {reason})"
             )
 
-async def run_workload(client, arrivals, run_id, base_url):
+async def run_workload(client, arrivals, picked_prompts, run_id, base_url):
     tasks = []
     start = time.perf_counter()
-    for arrival in arrivals:
+    for arrival,prompt in zip(arrivals, picked_prompts):
         target = start + arrival.offset_s
         delay = target - time.perf_counter()
         if delay>0:
             await asyncio.sleep(delay)
-        tasks.append(asyncio.create_task(send_request(client ,arrival, run_id, base_url, start)))
+        tasks.append(asyncio.create_task(send_request(client ,arrival, prompt, run_id, base_url, start)))
     results = await asyncio.gather(*tasks)
     end = time.perf_counter()
     return results, (end-start)*1000
 
-async def send_request(client, arrival, run_id, base_url, t0):
+async def send_request(client, arrival, prompt, run_id, base_url, t0):
     url = f"{base_url}/v1/chat/completions"
     x_req_id = f"{run_id}-{arrival.request_id}"
     headers = {
@@ -84,10 +94,11 @@ async def send_request(client, arrival, run_id, base_url, t0):
         "messages": [
             {
                 "role": "user",
-                "content": "Explain how a hash table works, step by step"
+                "content": prompt['prompt']
             }
         ],
-        "max_tokens": 128
+        "max_tokens": prompt['max_tokens'],
+        "temperature": 0
     }
     record = {
         "id": x_req_id,
@@ -103,7 +114,8 @@ async def send_request(client, arrival, run_id, base_url, t0):
         "e2e_ms": None,
         "error": None,
         "lag_ms": None,
-        "run_id": run_id
+        "run_id": run_id,
+        "finish_reason": None
     }
     t_first, t_last = None, None
     t_send = time.perf_counter()
@@ -119,6 +131,8 @@ async def send_request(client, arrival, run_id, base_url, t0):
                     if result.get("done"):
                         record["completed"] = True
                         continue
+                    if result.get("finish_reason"):
+                        record["finish_reason"] = result["finish_reason"]
                     content = result.get("content")
                     if content:
                         now = time.perf_counter()
@@ -136,16 +150,18 @@ async def send_request(client, arrival, run_id, base_url, t0):
     record['e2e_ms'] = (t_end-t_send)*1000
     record['send_offset_s'] = send_offset
     record['lag_ms'] = (send_offset-record['scheduled_offset_s'])*1000
+    record['prompt_id'] = prompt['prompt_id']
+    record['difficulty'] = prompt['difficulty']
     return record
 
-async def async_main(arrivals, base_url, run_id, warmup_rounds):
+async def async_main(arrivals, picked_prompts, base_url, run_id, warmup_rounds):
     timeout = httpx.Timeout(connect=5.0, read=120.0, write=10.0, pool=5.0)
-    limits = httpx.Limits(max_connections=1000, max_keepalive_connections=1000)
+    limits = httpx.Limits(max_connections=1000, max_keepalive_connections=1000, keepalive_expiry=2.0)
     async with httpx.AsyncClient(timeout=timeout, limits=limits) as client:
         if warmup_rounds > 0:
             await warmup(client, base_url, run_id, warmup_rounds)
             print(f"warm-up done: {warmup_rounds} round(s)")
-        results, total = await run_workload(client, arrivals, run_id, base_url)
+        results, total = await run_workload(client, arrivals, picked_prompts, run_id, base_url)
     keys = ['id', 'ttft_ms', 'mean_itl_ms', 'e2e_ms', 'lag_ms']
     for r in results:
         print(subset(r, keys))
@@ -255,6 +271,35 @@ def print_summary(arrivals, duration_s, pattern, rate, modes, segment_length, ba
     if total_segments:
         print("Burst Segment Percentage:"+str((burst_segments/total_segments)*100))
 
+def load_prompts(path):
+    prompts = {
+        "interactive": [],
+        "standard": [],
+        "batch": []
+    }
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            record = json.loads(line)
+            sla_class = record["sla_class"]
+            prompts[sla_class].append(record)
+    return prompts
+
+def pick_prompts(arrivals, prompts, rng):
+    for key in prompts.keys():
+        rng.shuffle(prompts[key])
+    counter = {
+        "interactive": 0,
+        "standard": 0,
+        "batch": 0
+    }
+    picked_prompts = []
+    for arrival in arrivals:
+        sla_class = arrival.sla_class
+        prompt = prompts[sla_class][counter[sla_class]%len(prompts[sla_class])]
+        picked_prompts.append(prompt)
+        counter[sla_class] += 1
+    return picked_prompts
+
 def build_parser():
     parser = argparse.ArgumentParser()
 
@@ -304,6 +349,7 @@ def main():
     except ValueError as e:
         parser.error(str(e))
     print_summary(arrivals, duration_s, pattern, rate, modes, segment_length, base_rate_range, burst_rate_range)
+    picked = pick_prompts(arrivals, load_prompts("prompts/prompts.jsonl"), random.Random(args.seed))
     if dry_run:
         return
     else:
@@ -312,7 +358,7 @@ def main():
             return
         run_id = make_run_id(seed=args.seed)
         try:
-            results = asyncio.run(async_main(arrivals, url, run_id, args.warmup_rounds))
+            results = asyncio.run(async_main(arrivals, picked, url, run_id, args.warmup_rounds))
         except RuntimeError as e:
             print(f"aborting: {e}")
             return
