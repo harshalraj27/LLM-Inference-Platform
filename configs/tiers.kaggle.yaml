@@ -1,0 +1,8 @@
+# Kaggle, 2x T4, one tier per GPU. The server settings are in the notebook.
+tiers:
+  small:
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    port: 8000
+  large:
+    model: Qwen/Qwen2.5-7B-Instruct-AWQ
+    port: 8001

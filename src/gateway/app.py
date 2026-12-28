@@ -16,6 +16,7 @@ from gateway.policies import make_picker, make_tier_policy
 TIER_POLICY = os.getenv("TIER_POLICY", "always-small")
 PICKER = os.getenv("PICKER", "round-robin")
 LOG_PATH = Path(os.getenv("LOG_PATH", "results/requests.jsonl"))
+TIERS_PATH = Path(os.getenv("TIERS_PATH", "configs/tiers.yaml"))
 POLL_INTERVAL_S = float(os.getenv("POLL_INTERVAL_S", "0.25"))
 VLLM_TO_SHORT = {
         "vllm:num_requests_running": "running",
@@ -70,7 +71,7 @@ async def lifespan(app: FastAPI):
     print("world")
 
 app = FastAPI(lifespan=lifespan)
-states, models = load_tiers()
+states, models = load_tiers(TIERS_PATH)
 tier_policy = make_tier_policy(TIER_POLICY)
 picker = make_picker(PICKER)
 client = httpx.AsyncClient(
@@ -79,17 +80,14 @@ client = httpx.AsyncClient(
 )
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-
 def log_record(rec: dict) -> None:
     with open(LOG_PATH, "a") as f:
         f.write(json.dumps(rec) + "\n")
-
 
 @app.get("/healthz")
 async def healthz():
     return {"tier_policy": tier_policy.name, "picker": picker.name,
             "outstanding": {t: [s.outstanding for s in ss] for t, ss in states.items()}}
-
 
 @app.post("/v1/chat/completions")
 async def chat(http_req: HttpRequest, x_sla_class: str = Header("standard"),
