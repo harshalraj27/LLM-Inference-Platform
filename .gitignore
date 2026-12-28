@@ -7,3 +7,6 @@ results/
 *.egg-info/
 .idea/
 venv/
+
+*.md
+!README.md
