@@ -9,6 +9,11 @@ def percentile(values, p):
     rank = math.ceil(n * p / 100)
     return sorted_values[rank-1]
 
+def per_class_percentile(values, p, sla_class):
+    if not values:
+        return None
+    
+
 def load_run(path, run_id = None):
     results = []
     with open(path, encoding="utf-8") as f:
