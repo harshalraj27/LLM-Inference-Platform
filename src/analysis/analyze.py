@@ -9,6 +9,13 @@ def to_result(r):
                   ttft_ms=r["ttft_ms"],
                   mean_itl_ms=r["mean_itl_ms"])
 
+def load_jsonl(path):
+    records = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            records.append(json.loads(line))
+    return records
+
 def percentile(values, p):
     if not values:
         return None
@@ -83,6 +90,34 @@ def sla_attainment(records, targets):
         else:
             result[name] = met[name] / total[name]
     return result
+
+def settled_check(client_records, gateway_records, duration_s):
+    outstanding_by_id = {}
+    for g in gateway_records:
+        outstanding_by_id[g['id']] = g['queue_state']['outstanding']
+    middle_start = duration_s/3
+    last_start = 2*duration_s/3
+    middle_values = []
+    last_values = []
+    missing = 0
+    for r in client_records:
+        if r['id'] in outstanding_by_id:
+            if r['scheduled_offset_s']<middle_start:
+                pass
+            elif r['scheduled_offset_s'] < last_start:
+                middle_values.append(outstanding_by_id[r['id']])
+            else:
+                last_values.append(outstanding_by_id[r['id']])
+        else:
+            missing+=1
+    if not middle_values  or not last_values :
+        return None, None, None, missing
+    change_pct = None
+    middle_avg = sum(middle_values) / len(middle_values)
+    last_avg = sum(last_values) / len(last_values)
+    if middle_avg!=0:
+        change_pct = (last_avg - middle_avg)/middle_avg*100
+    return middle_avg, last_avg, change_pct, missing
 
 def load_targets(path = "configs/sla.yaml"):
     with open(path, encoding="utf-8") as f:
