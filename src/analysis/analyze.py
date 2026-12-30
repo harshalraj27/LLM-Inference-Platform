@@ -7,7 +7,8 @@ def to_result(r):
     return RequestResult(sla_class=r["sla_class"],
                   completed=r["completed"],
                   ttft_ms=r["ttft_ms"],
-                  mean_itl_ms=r["mean_itl_ms"])
+                  mean_itl_ms=r["mean_itl_ms"],
+                  e2e_ms=r["e2e_ms"],)
 
 def load_jsonl(path):
     records = []
@@ -125,8 +126,9 @@ def load_targets(path = "configs/sla.yaml"):
         cfg = targets["classes"]
     targets = {}
     for name, t in cfg.items():
-        targets[name] = SLATarget(ttft_ms = t['ttft_ms'],
-                                itl_ms = t['itl_ms'])
+        targets[name] = SLATarget(ttft_ms = t.get('ttft_ms'),
+                                itl_ms = t.get('itl_ms'),
+                                e2e_ms = t.get('e2e_ms'),)
     return targets
 
 def load_run(path, run_id = None):
