@@ -7,7 +7,7 @@ from common.schemas import Request, ReplicaState
 
 class TierPolicy(Protocol):
     name: str
-    def choose_tier(self, request: Request) -> str: ...
+    def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str: ...
 
 
 class ReplicaPicker(Protocol):
@@ -20,12 +20,12 @@ class AlwaysTier:
         self.tier = tier
         self.name = f"always-{tier}"
 
-    def choose_tier(self, request: Request) -> str:
+    def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str:
         return self.tier
 
 class ByClassTier:
     name = "by-class"
-    def choose_tier(self, request: Request) -> str:
+    def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str:
         return "large" if request.sla_class=="batch" else "small"
 
 
@@ -36,7 +36,7 @@ class RandomTier:
         self.p_small = p_small
         self.rng = rng or random.Random()
 
-    def choose_tier(self, request: Request) -> str:
+    def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str:
         return "small" if self.rng.random() < self.p_small else "large"
 
 

@@ -16,4 +16,4 @@ def test_policy_has_its_registered_name(name):
 ])
 def test_by_class_routing(sla_class, tier):
     request = Request(id="r1", prompt="hi", sla_class=sla_class)
-    assert make_tier_policy("by-class").choose_tier(request) == tier
+    assert make_tier_policy("by-class").choose_tier(request, {}) == tier

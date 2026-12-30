@@ -98,7 +98,7 @@ async def chat(http_req: HttpRequest, x_sla_class: str = Header("standard"),
     req = Request(id=x_request_id or str(time.time_ns()), prompt=prompt,
                   sla_class=x_sla_class, max_tokens=body.get("max_tokens", 256))
 
-    tier = tier_policy.choose_tier(req)
+    tier = tier_policy.choose_tier(req, states)
     chosen = picker.pick(tier, states[tier])
     queue_state = {
         "outstanding": chosen.outstanding,
