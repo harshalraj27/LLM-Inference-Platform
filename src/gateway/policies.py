@@ -14,7 +14,6 @@ class ReplicaPicker(Protocol):
     name: str
     def pick(self, tier: str, candidates: list[ReplicaState]) -> ReplicaState: ...
 
-
 # ---- tier policies (router baselines) ----
 class AlwaysTier:
     def __init__(self, tier: str):
@@ -23,6 +22,11 @@ class AlwaysTier:
 
     def choose_tier(self, request: Request) -> str:
         return self.tier
+
+class ByClassTier:
+    name = "by-class"
+    def choose_tier(self, request: Request) -> str:
+        return "large" if request.sla_class=="batch" else "small"
 
 
 class RandomTier:
@@ -70,6 +74,8 @@ def make_tier_policy(name: str):
         return AlwaysTier("large")
     if name == "random":
         return RandomTier()
+    if name == "by-class":
+        return ByClassTier()
     raise ValueError(f"unknown tier policy: {name}")
 
 
