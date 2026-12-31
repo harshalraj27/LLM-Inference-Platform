@@ -40,6 +40,18 @@ class LoadAwareTier:
         else:
             return "small"
 
+class ShedStandardTier:
+    name = "shed-standard"
+    def __init__(self, limit: int = 100):
+        self.limit = limit
+    def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str|None:
+        if request.sla_class=="batch":
+            return "large"
+        elif request.sla_class=="standard" and sum(state.outstanding for state in states['small'])>=self.limit:
+            return None
+        else:
+            return "small"
+
 class RandomTier:
     name = "random"
 
@@ -89,6 +101,8 @@ def make_tier_policy(name: str):
         return ByClassTier()
     if name== "load-aware":
         return LoadAwareTier()
+    if name=="shed-standard":
+        return ShedStandardTier()
     raise ValueError(f"unknown tier policy: {name}")
 
 

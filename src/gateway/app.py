@@ -6,7 +6,7 @@ import httpx
 from pathlib import Path
 from contextlib import asynccontextmanager
 from prometheus_client.parser import text_string_to_metric_families
-from fastapi import FastAPI, Header, Request as HttpRequest
+from fastapi import FastAPI, Header, HTTPException, Request as HttpRequest
 from fastapi.responses import StreamingResponse
 
 from common.schemas import Request
@@ -99,6 +99,26 @@ async def chat(http_req: HttpRequest, x_sla_class: str = Header("standard"),
                   sla_class=x_sla_class, max_tokens=body.get("max_tokens", 256))
 
     tier = tier_policy.choose_tier(req, states)
+    if tier is None:
+        small = states["small"][0]
+        log_record({
+            "id": req.id, "ts": time.time(), "sla_class": req.sla_class,
+            "tier_policy": tier_policy.name, "picker": picker.name,
+            "tier": None, "replica": None,
+            "prompt_chars": len(prompt), "completion_chunks": 0,
+            "completed": False, "error": "rejected",
+            "ttft_ms": None, "mean_itl_ms": None,
+            "e2e_ms": (time.perf_counter() - t_arrive) * 1000,
+            "queue_state": {
+                "outstanding": small.outstanding,
+                "running": small.running,
+                "waiting": small.waiting,
+                "kv_cache": small.kv_cache,
+                "metrics_age_ms": ((time.monotonic() - small.scraped_at) * 1000
+                                   if small.scraped_at is not None else None)
+            }
+        })
+        raise HTTPException(status_code=503, detail="Server is busy, try again later")
     chosen = picker.pick(tier, states[tier])
     queue_state = {
         "outstanding": chosen.outstanding,
