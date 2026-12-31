@@ -20,9 +20,9 @@ def test_by_class_routing(sla_class, tier):
     assert make_tier_policy("by-class").choose_tier(request, {}) == tier
 
 @pytest.mark.parametrize("sla_class, outstanding, tier", [
-    ("standard", 59, "small"),
-    ("standard", 60, "large"),
-    ("interactive", 60, "small"),
+    ("standard", 99, "small"),
+    ("standard", 100, "large"),
+    ("interactive", 100, "small"),
 ])
 def test_load_aware(sla_class, outstanding, tier):
     request = Request(id="r1", prompt="hi", sla_class=sla_class)

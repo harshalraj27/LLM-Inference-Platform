@@ -30,7 +30,7 @@ class ByClassTier:
 
 class LoadAwareTier:
     name = "load-aware"
-    def __init__(self, limit: int = 60):
+    def __init__(self, limit: int = 100):
         self.limit = limit
     def choose_tier(self, request: Request, states: dict[str, list[ReplicaState]]) -> str:
         if request.sla_class=="batch":
