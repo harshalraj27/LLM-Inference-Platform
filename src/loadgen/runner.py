@@ -115,11 +115,13 @@ async def send_request(client, arrival, prompt, run_id, base_url, t0):
         "error": None,
         "lag_ms": None,
         "run_id": run_id,
-        "finish_reason": None
+        "finish_reason": None,
+        "answer": None,
     }
     t_first, t_last = None, None
     t_send = time.perf_counter()
     send_offset = t_send - t0
+    content_list = []
     try:
         async with client.stream("POST", url, headers=headers, json=payload) as response:
             record["status_code"] = response.status_code
@@ -137,12 +139,15 @@ async def send_request(client, arrival, prompt, run_id, base_url, t0):
                     if content:
                         now = time.perf_counter()
                         record['chunks'] += 1
+                        content_list.append(content)
                         if t_first is None:
                             t_first = now
                         t_last = now
     except httpx.HTTPError as e:
         record["error"] = type(e).__name__
     t_end = time.perf_counter()
+    if record['completed']:
+        record['answer'] = "".join(content_list)
     if t_first is not None:
         record['ttft_ms'] = (t_first-t_send)*1000
         if record['chunks']>=2:
